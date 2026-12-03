@@ -54,7 +54,7 @@ class FileTypes(str, Enum):
     @staticmethod
     def includes(check_list:list[FileTypes], val:FileTypes) -> bool:
         if FileTypes.NONE in check_list:
-            return False
+            return val == FileTypes.NONE
         return (FileTypes.ALL in check_list) or (val in check_list)
     
 
@@ -497,71 +497,70 @@ def main():
         session_dat_dir = args.map_dats if args.map_dats else None
         downloaded_resources = []
 
-        if FileTypes.NONE not in args.get_files:
-            # download the experiment data
-            logger.info(f"Starting download of session {session}")
+        # download the experiment data
+        logger.info(f"Starting download of session {session}")
 
-            # try to retrieve the experiment corresponding to this session
-            exp = None
+        # try to retrieve the experiment corresponding to this session
+        exp = None
+        try:
+            exp = retrieve_experiment(
+                central=central,
+                session=session,
+                experiment_id=args.experiment_id,
+                project_id=args.project_id
+            )
+            if len(exp) == 0:
+                raise RuntimeError("ERROR: CNDA query returned JsonTable object of length 0, meaning there were no results found with the given search parameters.")
+            elif len(exp) > 1:
+                raise RuntimeError("ERROR: CNDA query returned JsonTable object of length >1, meaning there were multiple results returned with the given search parameters.")
+
+        except Exception:
+            logger.exception(f"Error retrieving the experiment for session: {session}. Double check your inputs or enter more specific parameters.")
+            continue
+
+        # update the directory names with session label
+        session_name = central.select.project(exp['project']).subject(exp['xnat:mrsessiondata/subject_id']).label()
+        xml_file_path = xml_path / f"{session_name}.xml"
+        session_dicom_dir = dicom_dir / session_name
+        session_nifti_dir = dicom_dir / f"{session_name}_nii"
+
+        # If the XML file is requested
+        if FileTypes.includes(args.get_files, FileTypes.XML):
+            download_xml(
+                central=central,
+                exp=exp,
+                file_path=xml_file_path
+            )
+
+        # If dicoms or dats are requested
+        if any([FileTypes.includes(args.get_files, ft) for ft in [FileTypes.DICOMS, FileTypes.DATS]]):
             try:
-                exp = retrieve_experiment(
-                    central=central,
-                    session=session,
-                    experiment_id=args.experiment_id,
-                    project_id=args.project_id
-                )
-                if len(exp) == 0:
-                    raise RuntimeError("ERROR: CNDA query returned JsonTable object of length 0, meaning there were no results found with the given search parameters.")
-                elif len(exp) > 1:
-                    raise RuntimeError("ERROR: CNDA query returned JsonTable object of length >1, meaning there were multiple results returned with the given search parameters.")
-
-            except Exception:
-                logger.exception(f"Error retrieving the experiment for session: {session}. Double check your inputs or enter more specific parameters.")
-                continue
-
-            # update the directory names with session label
-            session_name = central.select.project(exp['project']).subject(exp['xnat:mrsessiondata/subject_id']).label()
-            xml_file_path = xml_path / f"{session_name}.xml"
-            session_dicom_dir = dicom_dir / session_name
-            session_nifti_dir = dicom_dir / f"{session_name}_nii"
-
-            # If the XML file is requested
-            if FileTypes.includes(args.get_files, FileTypes.XML):
-                download_xml(
+                unzip_session_dicom_dir, downloaded_resources = download_experiment_zip(
                     central=central,
                     exp=exp,
-                    file_path=xml_file_path
+                    dicom_dir=dicom_dir,
+                    chunk_download=(not args.memory_download),
+                    get_types=args.get_files,
+                    keep_zip=args.keep_zip
                 )
+                if unzip_session_dicom_dir.name != session_dicom_dir.name:
+                    os.rename(unzip_session_dicom_dir.resolve(), session_dicom_dir.resolve())
+            except FileExistsError:
+                logger.warning(f"could not rename {unzip_session_dicom_dir} to {session_dicom_dir} because the directory already exists")
+                session_dicom_dir = Path(unzip_session_dicom_dir)
+            except Exception as e:
+                logger.exception(f"Error downloading the experiment data from CNDA for session: {session}")
+                continue
 
-            # If dicoms or dats are requested
-            if any([FileTypes.includes(args.get_files, ft) for ft in [FileTypes.DICOMS, FileTypes.DATS]]):
-                try:
-                    unzip_session_dicom_dir, downloaded_resources = download_experiment_zip(
-                        central=central,
-                        exp=exp,
-                        dicom_dir=dicom_dir,
-                        chunk_download=(not args.memory_download),
-                        get_types=args.get_files,
-                        keep_zip=args.keep_zip
-                    )
-                    if unzip_session_dicom_dir.name != session_dicom_dir.name:
-                        os.rename(unzip_session_dicom_dir.resolve(), session_dicom_dir.resolve())
-                except FileExistsError:
-                    logger.warning(f"could not rename {unzip_session_dicom_dir} to {session_dicom_dir} because the directory already exists")
-                    session_dicom_dir = Path(unzip_session_dicom_dir)
-                except Exception as e:
-                    logger.exception(f"Error downloading the experiment data from CNDA for session: {session}")
+        # If other resources were downloaded, find which one contains .dat files
+        if (session_dat_dir is None) and (len(downloaded_resources) > 0):
+            for resource_name in downloaded_resources:
+                resource_dir = session_dicom_dir / resource_name
+                if not resource_dir.is_dir():
                     continue
-
-            # If other resources were downloaded, find which one contains .dat files
-            if (session_dat_dir is None) and (len(downloaded_resources) > 0):
-                for resource_name in downloaded_resources:
-                    resource_dir = session_dicom_dir / resource_name
-                    if not resource_dir.is_dir():
-                        continue
-                    elif next(resource_dir.rglob("*.dat"), None) is not None:
-                        session_dat_dir = resource_dir
-                        break
+                elif next(resource_dir.rglob("*.dat"), None) is not None:
+                    session_dat_dir = resource_dir
+                    break
             
         # If dicoms are present and conversion is requested
         if session_dicom_dir.is_dir():
