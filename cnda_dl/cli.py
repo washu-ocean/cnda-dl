@@ -36,7 +36,7 @@ logging.basicConfig(level=logging.INFO,
 
 logger = logging.getLogger()
 
-VERSION = "1.3.4"
+VERSION = "1.3.6"
 
 class FileTypes(str, Enum):
     ALL = "all"
