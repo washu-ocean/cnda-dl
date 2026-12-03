@@ -477,18 +477,17 @@ def main():
 
     # set up CNDA connection
     central = None
-    if FileTypes.NONE not in args.get_files:
-        alias = os.environ.get("CNDA_ALIAS", None)
-        secret = os.environ.get("CNDA_SECRET", None)
-        if (alias is not None) and (secret is not None):
-            central = px.Interface(
-                server="https://cnda.wustl.edu/",
-                user=alias,
-                password=secret
-            )
-        else:
-            central = px.Interface(server="https://cnda.wustl.edu/")
-        atexit.register(lambda : (logging.info("disconnecting from CNDA"), central.disconnect()))
+    alias = os.environ.get("CNDA_ALIAS", None)
+    secret = os.environ.get("CNDA_SECRET", None)
+    if (alias is not None) and (secret is not None):
+        central = px.Interface(
+            server="https://cnda.wustl.edu/",
+            user=alias,
+            password=secret
+        )
+    else:
+        central = px.Interface(server="https://cnda.wustl.edu/")
+    atexit.register(lambda : (logging.info("disconnecting from CNDA"), central.disconnect()))
 
     # main loop
     for session in session_list:
